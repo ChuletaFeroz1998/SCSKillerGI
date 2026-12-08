@@ -1,0 +1,53 @@
+# Fork build: the Genshin Impact fork's app, built on a GitHub-hosted Windows runner and uploaded as an artifact.
+# Run it from the Actions tab (workflow_dispatch) or by pushing to the genshin branch. Download "SCSKiller-genshin"
+# from the run's page and unzip it anywhere: a zip build never updates itself (Updater: Velopack didn't install it).
+name: genshin-fork
+
+on:
+  push:
+    branches: [genshin]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025   # VS 2022 (MSVC x64, MASM, Windows SDK) and CMake preinstalled
+    timeout-minutes: 90
+    env:
+      DOTNET_NOLOGO: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # publish.ps1 reads tags at HEAD
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/cache@v4
+        with:
+          path: ~\.nuget\packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Proxy (CMake, MSVC, Release x64)
+        shell: cmd
+        run: cmake -S proxy -B proxy/build -A x64 && cmake --build proxy/build --config Release -- /m
+
+      - name: Build
+        run: dotnet build SCSKiller.slnx -c Release
+
+      - name: Publish
+        shell: powershell
+        run: ./build/publish.ps1 -NoOodle
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SCSKiller-genshin
+          path: dist/SCSKiller/
+          retention-days: 30
+          if-no-files-found: error
