@@ -35,7 +35,10 @@ public sealed class GenshinReader(string? dataDir = null) : IEngineReader
     /// <summary>The global and the Chinese client's exe names.</summary>
     static readonly string[] Exes = ["GenshinImpact.exe", "YuanShen.exe"];
 
-    readonly string cacheDir = Path.Combine(dataDir ?? AppStore.DefaultDir, "genshin");
+    /// <summary>The .blk index's folder. The Blb3 keys come from the user's key file in the same data folder
+    /// (<see cref="Hoyo.HoyoKeys"/>).</summary>
+    readonly string cacheDir = UseKeys(dataDir, Path.Combine(dataDir ?? AppStore.DefaultDir, "genshin"));
+    static string UseKeys(string? dir, string cache) { Hoyo.HoyoKeys.Use(dir); return cache; }
 
     /// <summary>A shader object: in a loose file (<paramref name="Bundle"/> -1), or in node <paramref name="Node"/> of the Blb3
     /// bundle at <paramref name="Bundle"/> of a .blk. <paramref name="Start"/> is relative to the serialized file.</summary>
@@ -86,6 +89,10 @@ public sealed class GenshinReader(string? dataDir = null) : IEngineReader
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
+
+    /// <summary>The key file's stamp: adding, changing or removing it indexes the game again.</summary>
+    public string IndexStamp(Game game) => DataDir(game) != null ? $"keys:{Hoyo.HoyoKeys.Stamp}" : "";
+    public string IndexStamp(Game game, EngineInfo? engine) => engine != null && engine.Family != Family ? "" : IndexStamp(game);
 
     /// <summary>config.ini, by size and write time: a game update redoes Detect (the version shown).</summary>
     public string DetectStamp(Game game, EngineInfo? engine)
@@ -147,7 +154,11 @@ public sealed class GenshinReader(string? dataDir = null) : IEngineReader
         var blkFiles = BlocksDirs(data).Where(Directory.Exists)
             .SelectMany(d => GameFiles.EnumerateFiles(d, "*.blk", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0, MaxRecursionDepth = 2 }))
             .Order(GameFiles.PathOrder).ToList();
-        var (index, scanned, failed) = UpdateBlkIndex(game, data, blkFiles, log, progress, ct);
+        // without the Blb3 keys the blocks can't be opened: skip them (their index stays as it was), loose files only
+        Hoyo.HoyoKeys.Reload();
+        var keys = Hoyo.HoyoKeys.Blb3 != null;
+        if (!keys) log?.Report(Hoyo.HoyoKeys.Missing("Genshin", "blb3"));
+        var (index, scanned, failed) = keys ? UpdateBlkIndex(game, data, blkFiles, log, progress, ct) : (new BlkIndex(IndexVersion, []), 0, 0);
         var withShaders = 0;
         foreach (var (rel, entry) in index.Files.Where(f => f.Value.Objects.Count > 0).OrderBy(f => f.Key, GameFiles.PathOrder))
         {

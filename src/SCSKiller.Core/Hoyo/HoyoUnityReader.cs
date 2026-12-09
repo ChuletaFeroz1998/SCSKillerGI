@@ -27,7 +27,7 @@ public sealed class HoyoUnityReader(IEngineReader unity, string? dataDir = null)
 {
     const int IndexVersion = 1;
 
-    readonly string root = dataDir ?? AppStore.DefaultDir;
+    readonly string root = UseKeys(dataDir);
 
     /// <summary>A HoYoverse Unity game whose asset blocks this reads.</summary>
     /// <param name="Name">for the log and the index folder</param>
@@ -63,10 +63,20 @@ public sealed class HoyoUnityReader(IEngineReader unity, string? dataDir = null)
 
     static string[] BlocksDirs(Spec spec, string data) => spec.Blocks.Select(b => Path.Combine([data, .. b.Split('\\')])).ToArray();
 
+    /// <summary>The data folder, where the block indexes go; the Mr0k and mhy1 keys come from the user's key file there
+    /// (<see cref="HoyoKeys"/>).</summary>
+    static string UseKeys(string? dir) { HoyoKeys.Use(dir); return dir ?? AppStore.DefaultDir; }
+
+    /// <summary>The key section a game's asset files need, and whether the key file has it.</summary>
+    static (string Section, bool Present) KeysOf(Spec spec) =>
+        spec.Name == "Zenless Zone Zero" ? ("mhy1", HoyoKeys.Mhy1 != null) : ("mr0k", HoyoKeys.Mr0kKeys != null);
+
     public EngineInfo? Detect(Game game) => unity.Detect(game);
     public string DetectStamp(Game game, EngineInfo? engine) => unity.DetectStamp(game, engine);
-    public string IndexStamp(Game game) => unity.IndexStamp(game);
-    public string IndexStamp(Game game, EngineInfo? engine) => unity.IndexStamp(game, engine);
+    /// <summary>The Unity reader's, plus the key file's stamp for a HoYoverse game: adding, changing or removing the file
+    /// indexes it again.</summary>
+    public string IndexStamp(Game game) => unity.IndexStamp(game) + (Of(game) != null ? $"|keys:{HoyoKeys.Stamp}" : "");
+    public string IndexStamp(Game game, EngineInfo? engine) => unity.IndexStamp(game, engine) + (Of(game) != null ? $"|keys:{HoyoKeys.Stamp}" : "");
 
     /// <summary>Above the Unity reader's: the HoYoverse games' plans gain the blocks' shaders (other Unity games re-plan once, same result).</summary>
     public int ReaderVersion(EngineInfo engine) => unity.ReaderVersion(engine) + 4;
@@ -88,7 +98,11 @@ public sealed class HoyoUnityReader(IEngineReader unity, string? dataDir = null)
         var blockFiles = BlocksDirs(spec, data).Where(Directory.Exists)
             .SelectMany(d => GameFiles.EnumerateFiles(d, spec.Pattern, new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2, IgnoreInaccessible = true, AttributesToSkip = 0 }))
             .Order(GameFiles.PathOrder).ToList();
-        var (index, scanned, scanFailed) = UpdateIndex(spec, game, data, blockFiles, log, progress, ct);
+        // without the game's keys its asset files can't be opened: skip them (their index stays as it was), loose files only
+        HoyoKeys.Reload();
+        var (section, keys) = KeysOf(spec);
+        if (!keys) log?.Report(HoyoKeys.Missing(spec.Name, section));
+        var (index, scanned, scanFailed) = keys ? UpdateIndex(spec, game, data, blockFiles, log, progress, ct) : (new BlockIndex(IndexVersion, []), 0, 0);
         var withShaders = 0;
         foreach (var (rel, entry) in index.Files.Where(f => f.Value.Objects.Count > 0).OrderBy(f => f.Key, GameFiles.PathOrder))
         {
