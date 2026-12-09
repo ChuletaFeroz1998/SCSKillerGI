@@ -55,5 +55,6 @@ jobs:
 
       - name: Key-shaped constants in Core (report only)
         if: always()
+        continue-on-error: true   # --list without the allowlist always exits 1: this step only prints
         shell: powershell
         run: dotnet run --project tools/keyscan -c Release -- --list src/SCSKiller.Core/bin/Release
