@@ -76,6 +76,7 @@ public static unsafe partial class RootSig
         if (Selects(r, "dagor")) return Dagor.DagorRootSig.Build(stages);
         if (Selects(r, "dagorCbvRanges")) return Dagor.DagorRootSig.Build(stages, cbvRanges: true);
         if (Selects(r, "snowdrop")) return Snowdrop.SnowdropRootSig.Build(stages);
+        if (Selects(r, "hoyoUnity")) return BuildHoyoUnity(stages);   // fork
         return Selects(r, "ff7") ? BuildUe(stages) : BuildStock(r, rs.Stock!, stages, meshTier, maxSrvs, nvExtension);
     }
 
