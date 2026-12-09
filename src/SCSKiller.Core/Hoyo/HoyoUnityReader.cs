@@ -15,9 +15,9 @@ using static SCSKiller.Core.Unity.UnityFiles;
 namespace SCSKiller.Core.Hoyo;
 
 /// <summary>The Unity reader, plus the asset blocks of HoYoverse's Unity 2019.4 games, which it doesn't open. Fork-only.
-///   - Honkai: Star Rail: StarRail_Data\StreamingAssets\Asb\Windows\*.block, ENCR bundles (<see cref="Encr"/>), Shader objects
+///   - Honkai: Star Rail: StarRail_Data\StreamingAssets\Asb\Windows\*.block (and Persistent\Asb\Windows, its hotfixes), ENCR bundles (<see cref="Encr"/>), Shader objects
 ///     in HoYoverse's per-platform layout (<see cref="StarRailShader"/>);
-///   - Zenless Zone Zero: ZenlessZoneZero_Data\StreamingAssets\Blocks\*.blk, mhy1 bundles (<see cref="Mhy1"/>), Shader objects
+///   - Zenless Zone Zero: ZenlessZoneZero_Data\StreamingAssets\Blocks\*.blk (and Persistent\Blocks, its hotfixes), mhy1 bundles (<see cref="Mhy1"/>), Shader objects
 ///     in Unity's own layout with HoYoverse's DirectX 12 platform beside D3D11's (<see cref="ZenlessShader"/>: D3D11 only).
 /// Both are Unity 2019.4 players the Unity reader already detects (anti-cheat, its API) and reads the loose files of. For
 /// every other Unity game this is the Unity reader unchanged.
@@ -31,15 +31,17 @@ public sealed class HoyoUnityReader(IEngineReader unity, string? dataDir = null)
 
     /// <summary>A HoYoverse Unity game whose asset blocks this reads.</summary>
     /// <param name="Name">for the log and the index folder</param>
-    public sealed record Spec(string Name, string Exe, string Data, string Blocks, string Pattern,
+    /// <param name="Blocks">the installed blocks' folder first (it must exist), then the hotfix folders the game downloads into
+    /// Persistent: a hotfix copy replaces an installed block at run time, so every folder is read and the shaders merged</param>
+    public sealed record Spec(string Name, string Exe, string Data, string[] Blocks, string Pattern,
         Func<SafeFileHandleReader, long, IHoyoBundle?> Open, Func<SafeFileHandleReader, IEnumerable<IHoyoBundle>> Bundles,
         Func<byte[], List<byte[]>> ShaderPrograms);
 
     public static readonly Spec[] Games =
     [
-        new("Star Rail", "StarRail.exe", "StarRail_Data", @"StreamingAssets\Asb\Windows", "*.block",
+        new("Star Rail", "StarRail.exe", "StarRail_Data", [@"StreamingAssets\Asb\Windows", @"Persistent\Asb\Windows"], "*.block",
             (f, p) => Encr.Open(f, p), f => Encr.Bundles(f), StarRailShader.Programs),
-        new("Zenless Zone Zero", "ZenlessZoneZero.exe", "ZenlessZoneZero_Data", @"StreamingAssets\Blocks", "*.blk",
+        new("Zenless Zone Zero", "ZenlessZoneZero.exe", "ZenlessZoneZero_Data", [@"StreamingAssets\Blocks", @"Persistent\Blocks"], "*.blk",
             (f, p) => Mhy1.Open(f, p), f => Mhy1.Bundles(f), o => ZenlessShader.Programs(o)),
     ];
 
@@ -56,10 +58,10 @@ public sealed class HoyoUnityReader(IEngineReader unity, string? dataDir = null)
         var exe = Path.GetFileName(game.ExePath);
         if (Games.FirstOrDefault(g => string.Equals(g.Exe, exe, StringComparison.OrdinalIgnoreCase)) is not { } spec) return null;
         var data = Path.Combine(Path.GetDirectoryName(game.ExePath) ?? "", spec.Data);
-        return Directory.Exists(BlocksDir(spec, data)) ? (spec, data) : null;
+        return Directory.Exists(BlocksDirs(spec, data)[0]) ? (spec, data) : null;
     }
 
-    static string BlocksDir(Spec spec, string data) => Path.Combine([data, .. spec.Blocks.Split('\\')]);
+    static string[] BlocksDirs(Spec spec, string data) => spec.Blocks.Select(b => Path.Combine([data, .. b.Split('\\')])).ToArray();
 
     public EngineInfo? Detect(Game game) => unity.Detect(game);
     public string DetectStamp(Game game, EngineInfo? engine) => unity.DetectStamp(game, engine);
@@ -67,7 +69,7 @@ public sealed class HoyoUnityReader(IEngineReader unity, string? dataDir = null)
     public string IndexStamp(Game game, EngineInfo? engine) => unity.IndexStamp(game, engine);
 
     /// <summary>Above the Unity reader's: the HoYoverse games' plans gain the blocks' shaders (other Unity games re-plan once, same result).</summary>
-    public int ReaderVersion(EngineInfo engine) => unity.ReaderVersion(engine) + 3;
+    public int ReaderVersion(EngineInfo engine) => unity.ReaderVersion(engine) + 4;
 
     public ShaderIndex Index(Game game, EngineInfo engine, IProgress<string>? log, CancellationToken ct) => Index(game, engine, log, null, ct);
 
@@ -83,7 +85,8 @@ public sealed class HoyoUnityReader(IEngineReader unity, string? dataDir = null)
         var locs = new Dictionary<string, Loc>();
         int shaderObjs = 0, computeObjs = 0, empty = 0, bad = 0, failed = 0;
 
-        var blockFiles = GameFiles.EnumerateFiles(BlocksDir(spec, data), spec.Pattern, new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0 })
+        var blockFiles = BlocksDirs(spec, data).Where(Directory.Exists)
+            .SelectMany(d => GameFiles.EnumerateFiles(d, spec.Pattern, new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2, IgnoreInaccessible = true, AttributesToSkip = 0 }))
             .Order(GameFiles.PathOrder).ToList();
         var (index, scanned, scanFailed) = UpdateIndex(spec, game, data, blockFiles, log, progress, ct);
         var withShaders = 0;

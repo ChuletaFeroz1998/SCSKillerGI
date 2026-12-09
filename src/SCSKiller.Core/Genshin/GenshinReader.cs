@@ -17,7 +17,8 @@ namespace SCSKiller.Core.Genshin;
 ///   - a Shader object (48) keeps its DXBC containers raw, not in Unity's per-platform LZ4 blob, so they're carved straight
 ///     out of the object as a ComputeShader's (72) are (the LZ4 blob is still tried when an object holds no raw DXBC);
 ///   - besides the loose serialized files (globalgamemanagers.assets, resources.assets, ...), the game's own shaders live in
-///     StreamingAssets\AssetBundles\blocks\NN\*.blk, encrypted Blb3 bundles (<see cref="Blb3"/>).
+///     StreamingAssets\AssetBundles\blocks\NN\*.blk, encrypted Blb3 bundles (<see cref="Blb3"/>), and the hotfix copies the game
+///     downloads into Persistent\AssetBundles\blocks.
 /// The .blk scan is incremental: which objects of which bundle are shaders is kept per .blk (path, size, write time) in
 /// &lt;data&gt;\genshin\, so after a game update only the new or changed .blk files are scanned; the others' shaders are read
 /// straight from the objects remembered.
@@ -57,9 +58,12 @@ public sealed class GenshinReader(string? dataDir = null) : IEngineReader
         return File.Exists(GameFiles.Find(data, "globalgamemanagers")) ? data : null;
     }
 
-    static string BlocksDir(string data) => Path.Combine(data, "StreamingAssets", "AssetBundles", "blocks");
+    /// <summary>The installed blocks, then the hotfix blocks the game downloads into Persistent (same layout; a hotfix copy of a
+    /// block replaces the installed one at run time, so both are read and their shaders merged).</summary>
+    static string[] BlocksDirs(string data) =>
+        [Path.Combine(data, "StreamingAssets", "AssetBundles", "blocks"), Path.Combine(data, "Persistent", "AssetBundles", "blocks")];
 
-    public int ReaderVersion(EngineInfo engine) => 2;
+    public int ReaderVersion(EngineInfo engine) => 3;
 
     public EngineInfo? Detect(Game game)
     {
@@ -140,11 +144,9 @@ public sealed class GenshinReader(string? dataDir = null) : IEngineReader
         var looseShaders = shaders.Count;
 
         // 2. the .blk blocks: find the shader objects (only in new or changed files), then read them
-        var blocks = BlocksDir(data);
-        var blkFiles = Directory.Exists(blocks)
-            ? GameFiles.EnumerateFiles(blocks, "*.blk", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0, MaxRecursionDepth = 2 })
-                .Order(GameFiles.PathOrder).ToList()
-            : [];
+        var blkFiles = BlocksDirs(data).Where(Directory.Exists)
+            .SelectMany(d => GameFiles.EnumerateFiles(d, "*.blk", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0, MaxRecursionDepth = 2 }))
+            .Order(GameFiles.PathOrder).ToList();
         var (index, scanned, failed) = UpdateBlkIndex(game, data, blkFiles, log, progress, ct);
         var withShaders = 0;
         foreach (var (rel, entry) in index.Files.Where(f => f.Value.Objects.Count > 0).OrderBy(f => f.Key, GameFiles.PathOrder))
