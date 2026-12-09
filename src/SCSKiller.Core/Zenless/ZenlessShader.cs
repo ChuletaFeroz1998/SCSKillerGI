@@ -8,28 +8,19 @@ namespace SCSKiller.Core.Zenless;
 /// <summary>Zenless Zone Zero's Shader object (Unity 2019.4, HoYoverse's build): Unity's 2019.3+ tail, found by scanning for it
 /// (the serialized form before it isn't parsed):
 ///   u32[] platforms, u32[][] offsets, u32[][] compressedLengths, u32[][] decompressedLengths, u8[] compressedBlob
-/// one array per platform, each chunk LZ4 unless its two lengths match. Platform 4 is D3D11 (DXBC, SM 5); platform 25 is
-/// HoYoverse's DirectX 12 one (DXIL SM 6, ray tracing libraries among them), whose pipelines take the root signatures
-/// <see cref="Planning.RootSig.BuildHoyoUnity"/> rebuilds. Only containers whose checksum holds.</summary>
+/// one array per platform, each chunk LZ4 unless its two lengths match. Platform 4 is D3D11 (DXBC, SM 5); the build also
+/// carries HoYoverse's platform 25, its DirectX 12 programs (DXIL SM 6, ray tracing libraries among them), which are left
+/// out: their pipelines need the root signatures the game builds at run time. Only containers whose checksum holds.</summary>
 public static class ZenlessShader
 {
-    const int D3D11 = 4, D3D12 = 25;
+    const int D3D11 = 4;
 
-    /// <summary>The DXBC (D3D11) and DXIL (DirectX 12) containers of the object, both platforms.</summary>
-    public static List<byte[]> Programs(byte[] obj)
+    public static List<byte[]> Programs(byte[] obj, int platform = D3D11)
     {
         var result = new List<byte[]>();
         if (Tail(obj) is not var (platforms, offsets, compressed, decompressed, blobAt, blobLength)) return result;
-        foreach (var platform in new[] { D3D11, D3D12 })
-        {
-            var k = Array.IndexOf(platforms, (uint)platform);
-            if (k >= 0) Add(obj, k, offsets, compressed, decompressed, blobAt, blobLength, result);
-        }
-        return result;
-    }
-
-    static void Add(byte[] obj, int k, uint[][] offsets, uint[][] compressed, uint[][] decompressed, long blobAt, long blobLength, List<byte[]> result)
-    {
+        var k = Array.IndexOf(platforms, (uint)platform);
+        if (k < 0) return result;
         for (var j = 0; j < offsets[k].Length; j++)
         {
             long off = offsets[k][j], cl = compressed[k][j], dl = decompressed[k][j];
@@ -41,6 +32,7 @@ public static class ZenlessShader
             foreach (var (_, c) in Dxbc.Containers(chunk))
                 if (StarRailShader.Valid(c)) result.Add(c);
         }
+        return result;
     }
 
     static (uint[] Platforms, uint[][] Offsets, uint[][] Compressed, uint[][] Decompressed, long BlobAt, long BlobLength)? Tail(byte[] o)

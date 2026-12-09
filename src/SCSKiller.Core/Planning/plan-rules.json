@@ -1,7 +1,6 @@
 {
   "about": "Planning rules: the root-signature rule and ray tracing collection rule each engine version gets (RulesFile). A rule lists the capabilities it uses (requires) and selects construction shapes the app implements. Embedded in the app; a signed copy served at /v1/content/plan-rules.json replaces embedded rules by id. Rows: a root parameter each, as RootSig.Desc has them.",
   "rules": [
-    {"id": "hoyo-unity-zzz", "requires": ["rs.select.v1", "rs.desc.v2"], "match": {"family": "Unity", "games": ["hoyoplay:nap_global"]}, "rootSignature": {"select": ["hoyoUnity"]}, "verified": true},
     {
       "id": "ue-ff7",
       "requires": ["rs.select.v1"],

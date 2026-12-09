@@ -63,15 +63,13 @@ public sealed class HoyoUnityReader(IEngineReader unity, string? dataDir = null)
 
     static string[] BlocksDirs(Spec spec, string data) => spec.Blocks.Select(b => Path.Combine([data, .. b.Split('\\')])).ToArray();
 
-    /// <summary>The Unity reader's, with <see cref="EngineInfo.Game"/> set for the HoYoverse games: their DirectX 12 root-signature
-    /// rule is the game's own (plan-rules.json, matched by game id).</summary>
-    public EngineInfo? Detect(Game game) => unity.Detect(game) is not { } e ? null : Of(game) != null ? e with { Game = game.Id } : e;
+    public EngineInfo? Detect(Game game) => unity.Detect(game);
     public string DetectStamp(Game game, EngineInfo? engine) => unity.DetectStamp(game, engine);
     public string IndexStamp(Game game) => unity.IndexStamp(game);
     public string IndexStamp(Game game, EngineInfo? engine) => unity.IndexStamp(game, engine);
 
     /// <summary>Above the Unity reader's: the HoYoverse games' plans gain the blocks' shaders (other Unity games re-plan once, same result).</summary>
-    public int ReaderVersion(EngineInfo engine) => unity.ReaderVersion(engine) + 5;
+    public int ReaderVersion(EngineInfo engine) => unity.ReaderVersion(engine) + 4;
 
     public ShaderIndex Index(Game game, EngineInfo engine, IProgress<string>? log, CancellationToken ct) => Index(game, engine, log, null, ct);
 
@@ -85,7 +83,6 @@ public sealed class HoyoUnityReader(IEngineReader unity, string? dataDir = null)
         var maps = baseIndex.Maps.ToList();
         var mapHashes = maps.Select(m => m.Hash).ToHashSet();
         var locs = new Dictionary<string, Loc>();
-        var dxil = new HashSet<string>();
         int shaderObjs = 0, computeObjs = 0, empty = 0, bad = 0, failed = 0;
 
         var blockFiles = BlocksDirs(spec, data).Where(Directory.Exists)
@@ -121,17 +118,11 @@ public sealed class HoyoUnityReader(IEngineReader unity, string? dataDir = null)
                                 }
                                 catch (Exception e) when (e is ArgumentException or IndexOutOfRangeException) { bad++; }
                             if (shaders.ContainsKey(sha)) shas.Add(sha);
-                            if (!Dxbc.Part(c, "DXIL"u8).IsEmpty) dxil.Add(sha);
                         }
                         shas = shas.Distinct().ToList();
                         if (shas.Count == 0) { empty++; continue; }
-                        // a map per platform: DXBC (D3D11's, PCD3D_SM5) and DXIL (Zenless Zone Zero's DirectX 12 platform, PCD3D_SM6)
-                        foreach (var group in shas.GroupBy(dxil.Contains))
-                        {
-                            var set = group.ToList();
-                            var h = CarvedReader.Sha1Hex(string.Join(',', set.Order(StringComparer.Ordinal)));
-                            if (mapHashes.Add(h)) maps.Add(new ShaderMap(h, $"{rel}@{bundle.Key:X}|{o.Node}", group.Key ? "PCD3D_SM6" : "PCD3D_SM5", set));
-                        }
+                        var h = CarvedReader.Sha1Hex(string.Join(',', shas.Order(StringComparer.Ordinal)));
+                        if (mapHashes.Add(h)) maps.Add(new ShaderMap(h, $"{rel}@{bundle.Key:X}|{o.Node}", "PCD3D_SM5", shas));
                     }
                 }
             }
