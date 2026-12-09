@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using System.Text;
 using CUE4Parse.Compression;
 using SCSKiller.Core.Genshin;
+using SCSKiller.Core.Hoyo;
 using SCSKiller.Core.Unity;
 
 namespace SCSKiller.Core.StarRail;
@@ -15,14 +16,13 @@ namespace SCSKiller.Core.StarRail;
 /// that may be Mr0k-encrypted (they start with "mr0k"). A node is a Unity 2019.4 file: a SerializedFile or its .resS.</summary>
 public static class Encr
 {
-    public sealed record Node(string Path, long Offset, long Size);
     public sealed record Block(long FileOffset, int Compressed, int Uncompressed, int Codec);
 
-    public sealed class Bundle(long start, long end, IReadOnlyList<Block> blocks, IReadOnlyList<Node> nodes)
+    public sealed class Bundle(long start, long end, IReadOnlyList<Block> blocks, IReadOnlyList<HoyoNode> nodes) : IHoyoBundle
     {
         public long Start => start;
         public long End => end;
-        public IReadOnlyList<Node> Nodes => nodes;
+        public IReadOnlyList<HoyoNode> Nodes => nodes;
 
         readonly long[] starts = Starts(blocks);
         readonly Dictionary<int, byte[]> cache = [];
@@ -118,14 +118,14 @@ public static class Encr
         }
         var nodeCount = I32();
         if (nodeCount < 0 || nodeCount > 1 << 20) throw new InvalidDataException("block: bad node count");
-        var nodes = new List<Node>(nodeCount);
+        var nodes = new List<HoyoNode>(nodeCount);
         for (var i = 0; i < nodeCount; i++)
         {
             long off = I64(), sz = I64();
             r += 4;   // flags
             var end = Array.IndexOf(bi, (byte)0, r);
             if (end < 0) end = bi.Length;
-            nodes.Add(new Node(Encoding.UTF8.GetString(bi, r, end - r), off, sz));
+            nodes.Add(new HoyoNode(Encoding.UTF8.GetString(bi, r, end - r), off, sz));
             r = end + 1;
         }
         return new Bundle(pos, pos + size, blocks, nodes);
