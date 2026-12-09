@@ -1,0 +1,59 @@
+# Fork only: checks the pull request branches the way the upstream build does before they go to BlueHeisenberg/SCSKiller.
+# For each branch: the native proxy and the solution build (Release), then the key scan (tools/keyscan) with the upstream
+# known-key list and allowlist over the shipped Ui and Cli output, and a --list of every key-shaped constant in Core.
+# Runs on a push to this branch or from the Actions tab (workflow_dispatch). Nothing is uploaded.
+name: pr-check
+
+on:
+  push:
+    branches: [ci/pr-check]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [pr/genshin, pr/starrail, pr/zenless]
+    env:
+      DOTNET_NOLOGO: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.branch }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/cache@v4
+        with:
+          path: ~\.nuget\packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Proxy (CMake, MSVC, Release x64)
+        shell: cmd
+        run: cmake -S proxy -B proxy/build -A x64 && cmake --build proxy/build --config Release -- /m
+
+      - name: Build
+        run: dotnet build SCSKiller.slnx -c Release
+
+      - name: Key scan (as upstream)
+        shell: powershell
+        run: |
+          dotnet run --project tools/keyscan -c Release -- --self-test
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          dotnet run --project tools/keyscan -c Release -- --known build/keyscan/known-keys.txt --allow build/keyscan/allow.txt src/SCSKiller.Ui/bin src/SCSKiller.Cli/bin
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Key-shaped constants in Core (report only)
+        if: always()
+        shell: powershell
+        run: dotnet run --project tools/keyscan -c Release -- --list src/SCSKiller.Core/bin/Release
