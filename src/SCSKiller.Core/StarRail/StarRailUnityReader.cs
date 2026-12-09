@@ -18,8 +18,7 @@ namespace SCSKiller.Core.StarRail;
 /// other Unity game this is the Unity reader unchanged.
 /// The .block scan is incremental, as the Genshin reader's: which objects of which bundle are shaders is kept per .block
 /// (path, size, write time) in &lt;data&gt;\starrail\, so after a game update only the new or changed files are scanned.
-/// Star Rail's Shader objects keep their DXBC raw (not in Unity's LZ4 blob), so containers are carved straight out of
-/// them; the LZ4 blob is still tried when an object holds no raw DXBC.</summary>
+/// Star Rail's Shader objects keep their programs in HoYoverse's own per-platform layout (<see cref="StarRailShader"/>).</summary>
 public sealed class StarRailUnityReader(IEngineReader unity, string? dataDir = null) : IEngineReader
 {
     const int IndexVersion = 1;
@@ -49,7 +48,7 @@ public sealed class StarRailUnityReader(IEngineReader unity, string? dataDir = n
     public string IndexStamp(Game game, EngineInfo? engine) => unity.IndexStamp(game, engine);
 
     /// <summary>The Unity reader's, one up: Star Rail's plans gain the blocks' shaders (other Unity games re-plan once, same result).</summary>
-    public int ReaderVersion(EngineInfo engine) => unity.ReaderVersion(engine) + 1;
+    public int ReaderVersion(EngineInfo engine) => unity.ReaderVersion(engine) + 2;
 
     public ShaderIndex Index(Game game, EngineInfo engine, IProgress<string>? log, CancellationToken ct) => Index(game, engine, log, null, ct);
 
@@ -87,7 +86,7 @@ public sealed class StarRailUnityReader(IEngineReader unity, string? dataDir = n
                         if (o.ClassId == ShaderClass) shaderObjs++; else computeObjs++;
                         var loc = new Loc(path, bundle.Key, o.Node, o.Start, o.Size, o.ClassId);
                         var shas = new List<string>();
-                        foreach (var c in Programs(b.Read(file, node.Offset + o.Start, (int)o.Size)))
+                        foreach (var c in Programs(b.Read(file, node.Offset + o.Start, (int)o.Size), o.ClassId))
                         {
                             var sha = Convert.ToHexStringLower(SHA1.HashData(c));
                             if (!shaders.ContainsKey(sha) && locs.TryAdd(sha, loc))
@@ -151,7 +150,7 @@ public sealed class StarRailUnityReader(IEngineReader unity, string? dataDir = n
                     if (b == null) continue;
                     foreach (var l in bundle.OrderBy(l => l.Start))
                         if (b.Nodes.FirstOrDefault(n => n.Path == l.Node) is { } node)
-                            foreach (var c in Programs(b.Read(blk, node.Offset + l.Start, (int)l.Size)))
+                            foreach (var c in Programs(b.Read(blk, node.Offset + l.Start, (int)l.Size), l.ClassId))
                                 if (Convert.ToHexStringLower(SHA1.HashData(c)) is var sha && sha1s.Contains(sha) && sent.Add(sha)) sink(sha, c);
                 }
             }
@@ -238,12 +237,15 @@ public sealed class StarRailUnityReader(IEngineReader unity, string? dataDir = n
         return found;
     }
 
-    /// <summary>The DXBC containers of a Shader or ComputeShader object: raw (Star Rail's), else in Unity's LZ4 blob.</summary>
-    static IEnumerable<byte[]> Programs(byte[] obj)
+    /// <summary>The DXBC containers of a Shader object (its D3D11 platform info, <see cref="StarRailShader"/>; Unity's LZ4 blob
+    /// when it has none) or of a ComputeShader object (raw). Only containers whose checksum holds: carving raw DXBC out of a
+    /// Shader object would also pick up LZ4-compressed programs that merely start with "DXBC", which the driver refuses.</summary>
+    static IEnumerable<byte[]> Programs(byte[] obj, int classId)
     {
-        var raw = Dxbc.Containers(obj).Select(c => c.Container).ToList();
-        if (raw.Count > 0) return raw;
-        try { return ShaderBlob(obj)?.SelectMany(b => Dxbc.Containers(b).Select(c => c.Container)).ToList() ?? []; }
+        if (classId == ComputeShaderClass) return Dxbc.Containers(obj).Select(c => c.Container).Where(StarRailShader.Valid).ToList();
+        var programs = StarRailShader.Programs(obj);
+        if (programs.Count > 0) return programs;
+        try { return ShaderBlob(obj)?.SelectMany(b => Dxbc.Containers(b).Select(c => c.Container)).Where(StarRailShader.Valid).ToList() ?? []; }
         catch (Exception e) when (e is InvalidDataException or ArgumentException or IndexOutOfRangeException or IOException) { return []; }
     }
 }
