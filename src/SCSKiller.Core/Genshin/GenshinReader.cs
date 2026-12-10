@@ -74,7 +74,7 @@ public sealed class GenshinReader(string? dataDir = null) : IEngineReader
         string? unity;
         using (var ggm = OpenLoose(GameFiles.Find(data, "globalgamemanagers")))
             unity = ggm?.File.UnityVersion;
-        var version = GameVersion(game) is { } v ? $"{v} ({unity ?? "Unity ?"})" : unity ?? "?";
+        var version = unity ?? "?";   // the Unity version only, as for other Unity games
         // without the Blb3 keys only the loose files' shaders compile: the game page offers "Set HoYoverse keys"
         return new EngineInfo(Family, version, null, "D3D11", false, null, KeyMissing: !Hoyo.HoyoKeys.Has(Hoyo.HoyoKeys.Blb3Section));
     }
@@ -99,28 +99,18 @@ public sealed class GenshinReader(string? dataDir = null) : IEngineReader
         { return $"they don't open {Path.GetFileName(blk)} ({e.Message})"; }
     }
 
-    /// <summary>config.ini's game_version beside the exe (HoYoPlay writes it): "7.2.0". Null when it isn't there.</summary>
-    static string? GameVersion(Game game)
-    {
-        try
-        {
-            var ini = Path.Combine(Path.GetDirectoryName(game.ExePath) ?? "", "config.ini");
-            if (!File.Exists(ini)) return null;
-            return File.ReadLines(ini).Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("game_version=", StringComparison.OrdinalIgnoreCase))?["game_version=".Length..];
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
-    }
-
     /// <summary>The key file's stamp: adding, changing or removing it indexes the game again.</summary>
     public string IndexStamp(Game game) => DataDir(game) != null ? $"keys:{Hoyo.HoyoKeys.Stamp}" : "";
     public string IndexStamp(Game game, EngineInfo? engine) => engine != null && engine.Family != Family ? "" : IndexStamp(game);
 
-    /// <summary>config.ini, by size and write time: a game update redoes Detect (the version shown).</summary>
+    /// <summary>config.ini (HoYoPlay rewrites it on each update), by size and write time: a game update redoes Detect (the
+    /// Unity version shown).</summary>
     public string DetectStamp(Game game, EngineInfo? engine)
     {
         if (engine != null && engine.Family != Family) return "";
         var ini = new FileInfo(Path.Combine(Path.GetDirectoryName(game.ExePath) ?? "", "config.ini"));
-        return (ini.Exists ? $"{ini.Length}|{ini.LastWriteTimeUtc.Ticks}" : "") + $"|keys:{Hoyo.HoyoKeys.Stamp}";   // the keys: KeyMissing
+        // "unity|": the version shown became the Unity version alone, so a stamp from before redoes Detect once
+        return "unity|" + (ini.Exists ? $"{ini.Length}|{ini.LastWriteTimeUtc.Ticks}" : "") + $"|keys:{Hoyo.HoyoKeys.Stamp}";   // the keys: KeyMissing
     }
 
     public ShaderIndex Index(Game game, EngineInfo engine, IProgress<string>? log, CancellationToken ct) => Index(game, engine, log, null, ct);

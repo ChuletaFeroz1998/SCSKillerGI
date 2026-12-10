@@ -101,8 +101,11 @@ public static class Format
 
     /// <summary>"Carved DXBC", "Unity 2022.3.10"; just the family (or <paramref name="family"/>) when the reader found no
     /// version: Carved and FromSoft say "-", Unity "?".</summary>
-    public static string Engine(EngineInfo e, string? family = null) =>
-        e.Version is "" or "-" or "?" ? family ?? e.Family : $"{family ?? e.Family} {e.Version}";
+    public static string Engine(EngineInfo e, string? family = null)
+    {
+        family ??= e.Family == Genshin.GenshinReader.Family ? "Unity" : e.Family;   // Genshin Impact: its Unity version, as other Unity games
+        return e.Version is "" or "-" or "?" ? family : $"{family} {e.Version}";
+    }
 
     public const string MergingStage = "Handing the compile to the game's cache";
     public const string WritingStage = "Finishing: writing into the game's cache";
