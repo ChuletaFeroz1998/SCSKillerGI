@@ -1735,7 +1735,7 @@ public sealed partial class ScsKiller : IScsKiller
         var rtUnseen = NeedsRtRecording(rec.Plan?.Stats) && !rtToPlan && rec.RtUnseen && !rtSkipped;
         var rt = NeedsRtRecording(rec.Plan?.Stats) && !rtToPlan && !rec.RtUnseen && !rtSkipped;
         var unseen = rtUnseen ? RtUnseenNote : RtInlineCovers(rec.Plan?.Stats) && !rtSkipped ? RtInlineNote : null;
-        var keyNote = engine is { KeyMissing: true } ? KeyForFullCoverage : AgsUntaught(g, rec, engine) ? AgsUntaughtNote : null;
+        var keyNote = engine is { KeyMissing: true } ? KeyNoteOf(engine) : AgsUntaught(g, rec, engine) ? AgsUntaughtNote : null;
         var reshade = ReShade.Detect(g, engine);
         var shaderMod = reshade?.ShaderMod;
         if (reshade is { Blocks: true } && antiCheat == AntiCheat.None)   // an anti-cheat game's recorder is left to its risk session
@@ -2465,6 +2465,48 @@ public sealed partial class ScsKiller : IScsKiller
     }
 
     public const string KeyForFullCoverage = "needs the game's AES key for full coverage";
+
+    /// <summary>The KeyMissing note: the AES key's, or the HoYoverse keys' for Genshin Impact, Star Rail and Zenless Zone Zero.</summary>
+    public static string KeyNoteOf(EngineInfo? e) => e?.Family is Genshin.GenshinReader.Family or "Unity" ? Hoyo.HoyoKeys.KeysForFullCoverage : KeyForFullCoverage;
+
+    /// <summary>A HoYoverse game whose asset files its keys don't open yet: the game page offers "Set HoYoverse keys".</summary>
+    public static bool NeedsHoyoKeys(GameState s) => Hoyo.HoyoKeys.SectionOf(s.Game) is { } section && !Hoyo.HoyoKeys.Has(section);
+
+    /// <summary>A HoYoverse game while a key file is stored: the game page offers "Remove HoYoverse keys".</summary>
+    public static bool HasHoyoKeys(GameState s) => Hoyo.HoyoKeys.SectionOf(s.Game) != null && Hoyo.HoyoKeys.Exists;
+
+    /// <summary>Stores the HoYoverse keys the user picked on a game's page (the key file's path, or its text), once they open that
+    /// game's asset files; the file serves all three games, so the others are read again too. Refused: why.</summary>
+    public (bool Stored, IReadOnlyList<string> Refused) SetHoyoKeys(string gameId, string given)
+    {
+        var game = Find(gameId).Game;
+        if (Hoyo.HoyoKeys.SectionOf(game) is not { } section) return (false, ["it isn't a HoYoverse game"]);
+        if (KeyText(given) is not { } text) return (false, [KeyFileUnread]);
+        var (stored, previous, why) = Hoyo.HoyoKeys.Save(text);
+        if (!stored) return (false, [why ?? KeyRefused]);
+        if (!Hoyo.HoyoKeys.Has(section)) { Hoyo.HoyoKeys.Restore(previous); return (false, [$"it has no '{section}' keys, the ones this game needs{(why != null ? $" ({why})" : "")}"]); }
+        if ((section == Hoyo.HoyoKeys.Blb3Section ? Genshin.GenshinReader.Probe(game) : Hoyo.HoyoUnityReader.Probe(game)) is { } fails)
+        {
+            Hoyo.HoyoKeys.Restore(previous);
+            return (false, [$"{KeyRefused}: {fails}"]);
+        }
+        RefreshHoyoGames();
+        return (true, why != null ? [why] : []);
+    }
+
+    /// <summary>Deletes the stored HoYoverse keys: the three games compile their loose files' shaders only until they're set again.</summary>
+    public void RemoveHoyoKeys()
+    {
+        Hoyo.HoyoKeys.Remove();
+        RefreshHoyoGames();
+    }
+
+    void RefreshHoyoGames()
+    {
+        foreach (var s in Games.Where(s => Hoyo.HoyoKeys.SectionOf(s.Game) != null).ToList())
+            try { Refresh(s.Game); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { Log?.Report($"{s.Game.Name}: {e.Message}"); }
+    }
 
     /// <summary>The game page's line for an Unreal game that keeps some encrypted containers closed: how many its keys open.</summary>
     public static string ArchivesOpenNote(int open, int total) => $"{open} of {total} encrypted archives open.";

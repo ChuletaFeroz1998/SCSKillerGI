@@ -75,7 +75,28 @@ public sealed class GenshinReader(string? dataDir = null) : IEngineReader
         using (var ggm = OpenLoose(GameFiles.Find(data, "globalgamemanagers")))
             unity = ggm?.File.UnityVersion;
         var version = GameVersion(game) is { } v ? $"{v} ({unity ?? "Unity ?"})" : unity ?? "?";
-        return new EngineInfo(Family, version, null, "D3D11", false, null);
+        // without the Blb3 keys only the loose files' shaders compile: the game page offers "Set HoYoverse keys"
+        return new EngineInfo(Family, version, null, "D3D11", false, null, KeyMissing: !Hoyo.HoyoKeys.Has(Hoyo.HoyoKeys.Blb3Section));
+    }
+
+    /// <summary>Whether the keys open one of the game's .blk files: null when they do (or there's none to try), else why not.</summary>
+    public static string? Probe(Game game)
+    {
+        if (DataDir(game) is not { } data) return null;
+        var blk = BlocksDirs(data).Where(Directory.Exists)
+            .SelectMany(d => GameFiles.EnumerateFiles(d, "*.blk", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0, MaxRecursionDepth = 2 }))
+            .Order(GameFiles.PathOrder).FirstOrDefault();
+        if (blk == null) return null;
+        try
+        {
+            try { Codecs.Load(zlib: false); } catch (Exception e) when (e is IOException or InvalidDataException) { }
+            using var file = new SafeFileHandleReader(blk);
+            var bundle = Blb3.Bundles(file).FirstOrDefault() ?? throw new InvalidDataException("no bundle");
+            if (bundle.Nodes.Count > 0) bundle.Read(file, bundle.Nodes[0].Offset, (int)Math.Min(16, bundle.Nodes[0].Size));
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
+        { return $"they don't open {Path.GetFileName(blk)} ({e.Message})"; }
     }
 
     /// <summary>config.ini's game_version beside the exe (HoYoPlay writes it): "7.2.0". Null when it isn't there.</summary>
@@ -99,7 +120,7 @@ public sealed class GenshinReader(string? dataDir = null) : IEngineReader
     {
         if (engine != null && engine.Family != Family) return "";
         var ini = new FileInfo(Path.Combine(Path.GetDirectoryName(game.ExePath) ?? "", "config.ini"));
-        return ini.Exists ? $"{ini.Length}|{ini.LastWriteTimeUtc.Ticks}" : "";
+        return (ini.Exists ? $"{ini.Length}|{ini.LastWriteTimeUtc.Ticks}" : "") + $"|keys:{Hoyo.HoyoKeys.Stamp}";   // the keys: KeyMissing
     }
 
     public ShaderIndex Index(Game game, EngineInfo engine, IProgress<string>? log, CancellationToken ct) => Index(game, engine, log, null, ct);

@@ -71,8 +71,37 @@ public sealed class HoyoUnityReader(IEngineReader unity, string? dataDir = null)
     static (string Section, bool Present) KeysOf(Spec spec) =>
         spec.Name == "Zenless Zone Zero" ? ("mhy1", HoyoKeys.Mhy1 != null) : ("mr0k", HoyoKeys.Mr0kKeys != null);
 
-    public EngineInfo? Detect(Game game) => unity.Detect(game);
-    public string DetectStamp(Game game, EngineInfo? engine) => unity.DetectStamp(game, engine);
+    /// <summary>The Unity reader's; for a HoYoverse game without its keys, KeyMissing: only its loose files' shaders compile
+    /// and the game page offers "Set HoYoverse keys".</summary>
+    public EngineInfo? Detect(Game game)
+    {
+        var e = unity.Detect(game);
+        if (e == null || Of(game) is not var (spec, _)) return e;
+        HoyoKeys.Reload();
+        return KeysOf(spec).Present ? e : e with { KeyMissing = true };
+    }
+    public string DetectStamp(Game game, EngineInfo? engine) => unity.DetectStamp(game, engine) + (Of(game) != null ? $"|keys:{HoyoKeys.Stamp}" : "");
+
+    /// <summary>Whether the keys open one of the game's asset files: null when they do (or it isn't a HoYoverse game, or has
+    /// none to try), else why not.</summary>
+    public static string? Probe(Game game)
+    {
+        if (Of(game) is not var (spec, data)) return null;
+        var path = BlocksDirs(spec, data).Where(Directory.Exists)
+            .SelectMany(d => GameFiles.EnumerateFiles(d, spec.Pattern, new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2, IgnoreInaccessible = true, AttributesToSkip = 0 }))
+            .Order(GameFiles.PathOrder).FirstOrDefault();
+        if (path == null) return null;
+        try
+        {
+            try { Codecs.Load(zlib: false); } catch (Exception e) when (e is IOException or InvalidDataException) { }
+            using var file = new SafeFileHandleReader(path);
+            var bundle = spec.Bundles(file).FirstOrDefault() ?? throw new InvalidDataException("no bundle");
+            if (bundle.Nodes.Count > 0) bundle.Read(file, bundle.Nodes[0].Offset, (int)Math.Min(16, bundle.Nodes[0].Size));
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
+        { return $"they don't open {Path.GetFileName(path)} ({e.Message})"; }
+    }
     /// <summary>The Unity reader's, plus the key file's stamp for a HoYoverse game: adding, changing or removing the file
     /// indexes it again.</summary>
     public string IndexStamp(Game game) => unity.IndexStamp(game) + (Of(game) != null ? $"|keys:{HoyoKeys.Stamp}" : "");
